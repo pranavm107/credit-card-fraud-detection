@@ -61,6 +61,9 @@ credit-card-fraud-detection/
 - [x] Project setup
 - [x] Dataset acquisition
 - [x] Exploratory Data Analysis
+- [x] Class imbalance handling
+- [x] Feature scaling
+
 - [ ] Data preprocessing
 - [ ] Anomaly detection
 - [ ] XGBoost model development
