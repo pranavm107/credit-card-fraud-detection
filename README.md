@@ -61,11 +61,11 @@ credit-card-fraud-detection/
 - [x] Project setup
 - [x] Dataset acquisition
 - [x] Exploratory Data Analysis
-- [x] Class imbalance handling
+- [x] Data preprocessing
 - [x] Feature scaling
-
-- [ ] Data preprocessing
-- [ ] Anomaly detection
+- [x] Class imbalance handling
+- [x] Isolation Forest
+- [x] Local Outlier Factor
 - [ ] XGBoost model development
 - [ ] Model evaluation
 - [ ] Streamlit dashboard
