@@ -66,7 +66,7 @@ credit-card-fraud-detection/
 - [x] Class imbalance handling
 - [x] Isolation Forest
 - [x] Local Outlier Factor
-- [ ] XGBoost model development
+- [x] XGBoost model development
 - [ ] Model evaluation
 - [ ] Streamlit dashboard
 - [ ] Deployment
