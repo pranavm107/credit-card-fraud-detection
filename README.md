@@ -67,7 +67,7 @@ credit-card-fraud-detection/
 - [x] Isolation Forest
 - [x] Local Outlier Factor
 - [x] XGBoost model development
-- [ ] Model evaluation
+- [x] Model optimization and hyperparameter tuning
 - [ ] Streamlit dashboard
 - [ ] Deployment
 
