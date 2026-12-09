@@ -105,6 +105,15 @@ The project includes a Streamlit application that uses the optimized XGBoost mod
 - Sample testing with real legitimate and fraudulent transactions from the dataset
 - Model inference using saved artifacts (`final_fraud_model.pkl`, `final_scaler.pkl`, `final_threshold.pkl`)
 
+## Dashboard Analytics
+
+- Interactive dashboard overview
+- Transaction prediction distribution
+- Model performance metrics
+- Prediction history
+- Downloadable prediction reports
+- Session-based history management
+
 ## Author
 
 Pranav Agneesh

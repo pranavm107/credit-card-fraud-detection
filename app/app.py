@@ -53,7 +53,7 @@ def validate_features(df: pd.DataFrame) -> list[str]:
 
 
 def run_inference(df: pd.DataFrame, model, scaler, threshold: float) -> pd.DataFrame:
-    """Scale Time/Amount, run XGBoost inference, and return predictions."""
+    """Scale Time/Amount, run XGBoost inference, and return formatted predictions."""
     features_df = df.drop(columns=["Class"], errors="ignore")[FEATURE_COLUMNS].copy()
     features_df[["Time", "Amount"]] = scaler.transform(features_df[["Time", "Amount"]])
 
@@ -61,21 +61,26 @@ def run_inference(df: pd.DataFrame, model, scaler, threshold: float) -> pd.DataF
     predictions = (probabilities >= threshold).astype(int)
 
     results_df = df.drop(columns=["Class"], errors="ignore").copy()
-    results_df["Fraud_Probability"] = probabilities
-    results_df["Prediction"] = predictions
-    results_df["Classification"] = np.where(
+    results_df["Fraud Probability (%)"] = np.round(probabilities * 100, 2)
+    results_df["Prediction"] = np.where(
         predictions == 1, "Potential Fraud", "Legitimate"
     )
+    results_df["_raw_prob"] = probabilities
+    results_df["_raw_pred"] = predictions
     return results_df
 
 
-def render_single_prediction(sample_row: pd.DataFrame, model, scaler, threshold: float):
+def render_single_prediction(
+    sample_row: pd.DataFrame,
+    result_df: pd.DataFrame,
+    threshold: float,
+):
     """Display model prediction for a single sample independently of its known label."""
-    actual_class = int(sample_row["Class"].iloc[0]) if "Class" in sample_row.columns else None
-    result_df = run_inference(sample_row, model, scaler, threshold)
-
-    fraud_prob = float(result_df["Fraud_Probability"].iloc[0])
-    prediction = int(result_df["Prediction"].iloc[0])
+    actual_class = (
+        int(sample_row["Class"].iloc[0]) if "Class" in sample_row.columns else None
+    )
+    fraud_prob = float(result_df["_raw_prob"].iloc[0])
+    prediction = int(result_df["_raw_pred"].iloc[0])
 
     col1, col2, col3 = st.columns(3)
     with col1:
@@ -97,8 +102,14 @@ def render_single_prediction(sample_row: pd.DataFrame, model, scaler, threshold:
 
     if actual_class is not None:
         actual_label = "Fraudulent (1)" if actual_class == 1 else "Legitimate (0)"
-        match_text = "Matches model prediction" if prediction == actual_class else "Differs from model prediction"
-        st.info(f"Dataset Ground Truth (for comparison only): **{actual_label}** — {match_text}.")
+        match_text = (
+            "Matches model prediction"
+            if prediction == actual_class
+            else "Differs from model prediction"
+        )
+        st.info(
+            f"Dataset Ground Truth (for comparison only): **{actual_label}** — {match_text}."
+        )
 
     with st.expander("View transaction features"):
         st.dataframe(sample_row.drop(columns=["Class"], errors="ignore"), width="stretch")
@@ -106,12 +117,59 @@ def render_single_prediction(sample_row: pd.DataFrame, model, scaler, threshold:
 
 model, scaler, threshold = load_artifacts()
 
+# --------------------------------------------------
+# SESSION STATE
+# --------------------------------------------------
+if "prediction_history" not in st.session_state:
+    st.session_state["prediction_history"] = []
+
 st.title("Credit Card Fraud Detection")
 st.write(
     "Analyze bulk credit card transactions from a CSV file or test individual "
     "legitimate and fraudulent samples from the dataset."
 )
 
+# --------------------------------------------------
+# DASHBOARD OVERVIEW
+# --------------------------------------------------
+st.divider()
+st.subheader("Dashboard Overview")
+
+history = st.session_state["prediction_history"]
+total_predictions = len(history)
+fraud_predictions = sum(
+    item["Prediction"] == "Potential Fraud" for item in history
+)
+legitimate_predictions = total_predictions - fraud_predictions
+
+col1, col2, col3 = st.columns(3)
+with col1:
+    st.metric("Predictions Made", total_predictions)
+with col2:
+    st.metric("Potential Fraud", fraud_predictions)
+with col3:
+    st.metric("Legitimate", legitimate_predictions)
+
+if history:
+    history_df = pd.DataFrame(history)
+    st.markdown("### Prediction Distribution")
+    distribution = (
+        history_df["Prediction"]
+        .value_counts()
+        .reindex(["Legitimate", "Potential Fraud"], fill_value=0)
+    )
+    st.bar_chart(distribution)
+else:
+    st.info(
+        "No predictions yet. Upload a transaction CSV or "
+        "test a sample transaction to populate the dashboard."
+    )
+
+st.divider()
+
+# --------------------------------------------------
+# PREDICTION WORKFLOWS
+# --------------------------------------------------
 tab_csv, tab_samples = st.tabs(["Upload Transaction CSV", "Try Sample Transactions"])
 
 with tab_csv:
@@ -148,27 +206,40 @@ with tab_csv:
                     st.dataframe(uploaded_df.head(20), width="stretch")
 
                 if st.button("Analyse All Transactions", type="primary"):
-                    results_df = run_inference(uploaded_df, model, scaler, threshold)
-                    fraud_count = int((results_df["Prediction"] == 1).sum())
-                    legit_count = len(results_df) - fraud_count
+                    results = run_inference(uploaded_df, model, scaler, threshold)
+                    st.session_state["batch_results"] = results
 
-                    m1, m2, m3 = st.columns(3)
-                    with m1:
-                        st.metric("Total Transactions", f"{len(results_df):,}")
-                    with m2:
-                        st.metric("Potential Fraud Detected", f"{fraud_count:,}")
-                    with m3:
-                        st.metric("Legitimate Transactions", f"{legit_count:,}")
+                    history_records = results[
+                        ["Fraud Probability (%)", "Prediction"]
+                    ].to_dict("records")
+                    for record in history_records:
+                        st.session_state["prediction_history"].append(record)
+                    st.rerun()
 
-                    st.dataframe(results_df, width="stretch")
+    if "batch_results" in st.session_state:
+        results_display = st.session_state["batch_results"].drop(
+            columns=["_raw_prob", "_raw_pred"], errors="ignore"
+        )
+        fraud_count = int((results_display["Prediction"] == "Potential Fraud").sum())
+        legit_count = len(results_display) - fraud_count
 
-                    csv_bytes = results_df.to_csv(index=False).encode("utf-8")
-                    st.download_button(
-                        label="Download Predictions CSV",
-                        data=csv_bytes,
-                        file_name="fraud_predictions.csv",
-                        mime="text/csv",
-                    )
+        m1, m2, m3 = st.columns(3)
+        with m1:
+            st.metric("Batch Transactions", f"{len(results_display):,}")
+        with m2:
+            st.metric("Batch Potential Fraud", f"{fraud_count:,}")
+        with m3:
+            st.metric("Batch Legitimate", f"{legit_count:,}")
+
+        st.dataframe(results_display, width="stretch")
+
+        csv_bytes = results_display.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label="Download Predictions CSV",
+            data=csv_bytes,
+            file_name="fraud_predictions.csv",
+            mime="text/csv",
+        )
 
 with tab_samples:
     st.subheader("Try Sample Transactions")
@@ -185,20 +256,117 @@ with tab_samples:
     else:
         btn_col1, btn_col2 = st.columns(2)
         with btn_col1:
-            if st.button("Load Legitimate Sample", use_container_width=True):
-                st.session_state["sample_row"] = legit_pool.sample(n=1)
+            if st.button("Load Legitimate Sample", width="stretch"):
+                sample_row = legit_pool.sample(n=1)
+                sample_result = run_inference(sample_row, model, scaler, threshold)
+                st.session_state["sample_row"] = sample_row
+                st.session_state["sample_result"] = sample_result
                 st.session_state["sample_kind"] = "Legitimate"
-        with btn_col2:
-            if st.button("Load Fraudulent Sample", type="primary", use_container_width=True):
-                st.session_state["sample_row"] = fraud_pool.sample(n=1)
-                st.session_state["sample_kind"] = "Fraudulent"
+                st.session_state["prediction_history"].append(
+                    {
+                        "Fraud Probability (%)": round(
+                            float(sample_result["_raw_prob"].iloc[0]) * 100, 2
+                        ),
+                        "Prediction": (
+                            "Potential Fraud"
+                            if int(sample_result["_raw_pred"].iloc[0]) == 1
+                            else "Legitimate"
+                        ),
+                    }
+                )
+                st.rerun()
 
-        if "sample_row" in st.session_state:
+        with btn_col2:
+            if st.button("Load Fraudulent Sample", type="primary", width="stretch"):
+                sample_row = fraud_pool.sample(n=1)
+                sample_result = run_inference(sample_row, model, scaler, threshold)
+                st.session_state["sample_row"] = sample_row
+                st.session_state["sample_result"] = sample_result
+                st.session_state["sample_kind"] = "Fraudulent"
+                st.session_state["prediction_history"].append(
+                    {
+                        "Fraud Probability (%)": round(
+                            float(sample_result["_raw_prob"].iloc[0]) * 100, 2
+                        ),
+                        "Prediction": (
+                            "Potential Fraud"
+                            if int(sample_result["_raw_pred"].iloc[0]) == 1
+                            else "Legitimate"
+                        ),
+                    }
+                )
+                st.rerun()
+
+        if "sample_row" in st.session_state and "sample_result" in st.session_state:
             st.divider()
             st.markdown(f"### {st.session_state['sample_kind']} Sample Result")
             render_single_prediction(
-                st.session_state["sample_row"], model, scaler, threshold
+                st.session_state["sample_row"],
+                st.session_state["sample_result"],
+                threshold,
             )
+
+# --------------------------------------------------
+# MODEL PERFORMANCE
+# --------------------------------------------------
+st.divider()
+st.subheader("Model Performance")
+st.caption("Metrics from the Day 08 held-out test evaluation.")
+
+performance = {
+    "Accuracy": 99.95,
+    "Precision": 98.59,
+    "Recall": 73.68,
+    "F1 Score": 84.34,
+    "ROC-AUC": 97.52,
+    "PR-AUC": 82.52,
+}
+
+p_col1, p_col2, p_col3 = st.columns(3)
+with p_col1:
+    st.metric("Accuracy", "99.95%")
+    st.metric("Precision", "98.59%")
+with p_col2:
+    st.metric("Recall", "73.68%")
+    st.metric("F1 Score", "84.34%")
+with p_col3:
+    st.metric("ROC-AUC", "97.52%")
+    st.metric("PR-AUC", "82.52%")
+
+performance_df = pd.DataFrame(
+    {"Metric": list(performance.keys()), "Score (%)": list(performance.values())}
+)
+st.markdown("### Performance Comparison")
+st.bar_chart(performance_df.set_index("Metric"))
+
+# --------------------------------------------------
+# PREDICTION HISTORY
+# --------------------------------------------------
+st.divider()
+st.subheader("Recent Prediction History")
+
+if st.session_state["prediction_history"]:
+    history_df = pd.DataFrame(st.session_state["prediction_history"])
+    history_df.index = range(1, len(history_df) + 1)
+    history_df.index.name = "Prediction ID"
+    st.dataframe(
+        history_df.tail(20).sort_index(ascending=False),
+        width="stretch",
+    )
+
+    csv_history = history_df.to_csv().encode("utf-8")
+    st.download_button(
+        "Download Prediction History",
+        data=csv_history,
+        file_name="prediction_history.csv",
+        mime="text/csv",
+    )
+
+    if st.button("Clear Prediction History"):
+        st.session_state["prediction_history"] = []
+        st.rerun()
+else:
+    st.info("Prediction history will appear here.")
 
 st.divider()
 st.caption(
