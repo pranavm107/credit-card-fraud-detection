@@ -80,6 +80,31 @@ credit-card-fraud-detection/
 - ROC-AUC
 - Confusion Matrix
 
+## Streamlit Application
+
+The project includes a Streamlit application that uses the optimized XGBoost model to classify credit card transactions.
+
+### Run Locally
+
+1. Activate the virtual environment.
+2. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Start the application:
+   ```bash
+   streamlit run app/app.py
+   ```
+4. Open http://localhost:8501 in your browser.
+
+### Application Features
+
+- Bulk CSV transaction upload and validation (`Time`, `V1`–`V28`, `Amount`)
+- Automatic removal of `Class` column before inference to prevent target leakage
+- Downloadable predictions CSV with fraud probability and classification
+- Sample testing with real legitimate and fraudulent transactions from the dataset
+- Model inference using saved artifacts (`final_fraud_model.pkl`, `final_scaler.pkl`, `final_threshold.pkl`)
+
 ## Author
 
 Pranav Agneesh
