@@ -18,6 +18,9 @@ dataset/*.csv
 models/*.pkl
 models/*.joblib
 models/*.h5
+!models/final_fraud_model.pkl
+!models/final_scaler.pkl
+!models/final_threshold.pkl
 
 # Environment variables
 .env

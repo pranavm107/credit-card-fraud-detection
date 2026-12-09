@@ -1,7 +1,16 @@
 from pathlib import Path
 import joblib
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import seaborn as sns
+from sklearn.metrics import (
+    classification_report,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+)
 import streamlit as st
 
 # --------------------------------------------------
@@ -38,13 +47,19 @@ def load_artifacts():
 
 @st.cache_data
 def load_sample_pools():
-    """Load legitimate and fraudulent transaction pools from the Kaggle dataset."""
-    if not DATASET_PATH.exists():
-        return None, None
-    df = pd.read_csv(DATASET_PATH)
-    legit_df = df[df["Class"] == 0].reset_index(drop=True)
-    fraud_df = df[df["Class"] == 1].reset_index(drop=True)
-    return legit_df, fraud_df
+    """Load legitimate and fraudulent transaction pools from the Kaggle dataset or sample_data."""
+    if DATASET_PATH.exists():
+        df = pd.read_csv(DATASET_PATH)
+        legit_df = df[df["Class"] == 0].reset_index(drop=True)
+        fraud_df = df[df["Class"] == 1].reset_index(drop=True)
+        return legit_df, fraud_df
+
+    legit_sample_path = BASE_DIR / "sample_data" / "legitimate_transactions.csv"
+    fraud_sample_path = BASE_DIR / "sample_data" / "fraudulent_transactions.csv"
+    if legit_sample_path.exists() and fraud_sample_path.exists():
+        return pd.read_csv(legit_sample_path), pd.read_csv(fraud_sample_path)
+
+    return None, None
 
 
 def validate_features(df: pd.DataFrame) -> list[str]:
@@ -192,6 +207,18 @@ with tab_csv:
             uploaded_df = None
 
         if uploaded_df is not None:
+            actual_labels = None
+            if "Class" in uploaded_df.columns:
+                actual_series = pd.to_numeric(uploaded_df["Class"], errors="coerce")
+                if actual_series.isna().any():
+                    st.error("The Class column contains invalid values.")
+                    st.stop()
+                if not actual_series.isin([0, 1]).all():
+                    st.error("The Class column must contain only 0 and 1.")
+                    st.stop()
+                actual_labels = actual_series.astype(int).to_numpy()
+                uploaded_df = uploaded_df.drop(columns=["Class"])
+
             missing_cols = validate_features(uploaded_df)
             if missing_cols:
                 st.error(
@@ -207,6 +234,25 @@ with tab_csv:
 
                 if st.button("Analyse All Transactions", type="primary"):
                     results = run_inference(uploaded_df, model, scaler, threshold)
+                    predictions = results["_raw_pred"].to_numpy()
+
+                    # --------------------------------------------------
+                    # ACTUAL VS PREDICTED EVALUATION
+                    # --------------------------------------------------
+                    if actual_labels is not None:
+                        results["Actual Class"] = np.where(
+                            actual_labels == 1, "Fraud", "Legitimate"
+                        )
+                        results["Actual Prediction Match"] = np.where(
+                            actual_labels == predictions, "Correct", "Incorrect"
+                        )
+                        st.session_state["batch_evaluation"] = {
+                            "actual": actual_labels.tolist(),
+                            "predicted": predictions.tolist(),
+                        }
+                    else:
+                        st.session_state.pop("batch_evaluation", None)
+
                     st.session_state["batch_results"] = results
 
                     history_records = results[
@@ -240,6 +286,79 @@ with tab_csv:
             file_name="fraud_predictions.csv",
             mime="text/csv",
         )
+
+        if "batch_evaluation" in st.session_state:
+            actual_eval = np.array(st.session_state["batch_evaluation"]["actual"])
+            pred_eval = np.array(st.session_state["batch_evaluation"]["predicted"])
+            cm = confusion_matrix(actual_eval, pred_eval, labels=[0, 1])
+            tn, fp, fn, tp = cm.ravel()
+
+            st.divider()
+            st.markdown("### Actual vs Predicted Evaluation")
+
+            cm_col1, cm_col2, cm_col3, cm_col4 = st.columns(4)
+            with cm_col1:
+                st.metric("True Positives", f"{int(tp):,}")
+            with cm_col2:
+                st.metric("False Negatives", f"{int(fn):,}")
+            with cm_col3:
+                st.metric("True Negatives", f"{int(tn):,}")
+            with cm_col4:
+                st.metric("False Positives", f"{int(fp):,}")
+
+            evaluation_col1, evaluation_col2, evaluation_col3 = st.columns(3)
+            with evaluation_col1:
+                st.metric(
+                    "Precision",
+                    f"{precision_score(actual_eval, pred_eval, zero_division=0) * 100:.2f}%",
+                )
+            with evaluation_col2:
+                st.metric(
+                    "Recall",
+                    f"{recall_score(actual_eval, pred_eval, zero_division=0) * 100:.2f}%",
+                )
+            with evaluation_col3:
+                st.metric(
+                    "F1 Score",
+                    f"{f1_score(actual_eval, pred_eval, zero_division=0) * 100:.2f}%",
+                )
+
+            st.markdown("### Confusion Matrix")
+            fig_cm, ax_cm = plt.subplots(figsize=(7, 5))
+            sns.heatmap(
+                cm,
+                annot=True,
+                fmt="d",
+                cmap="Blues",
+                xticklabels=["Legitimate", "Fraud"],
+                yticklabels=["Legitimate", "Fraud"],
+                ax=ax_cm,
+            )
+            ax_cm.set_xlabel("Predicted Class")
+            ax_cm.set_ylabel("Actual Class")
+            ax_cm.set_title("Actual vs Predicted Transactions")
+            st.pyplot(fig_cm)
+            plt.close(fig_cm)
+
+            st.markdown("### Classification Report")
+            report = classification_report(
+                actual_eval,
+                pred_eval,
+                labels=[0, 1],
+                target_names=["Legitimate", "Fraud"],
+                output_dict=True,
+                zero_division=0,
+            )
+            st.dataframe(
+                pd.DataFrame(report).transpose().round(4),
+                width="stretch",
+            )
+        else:
+            st.info(
+                "The uploaded CSV does not contain a Class column. "
+                "Predictions are available, but actual-versus-predicted "
+                "evaluation cannot be calculated."
+            )
 
 with tab_samples:
     st.subheader("Try Sample Transactions")
@@ -337,7 +456,27 @@ performance_df = pd.DataFrame(
     {"Metric": list(performance.keys()), "Score (%)": list(performance.values())}
 )
 st.markdown("### Performance Comparison")
-st.bar_chart(performance_df.set_index("Metric"))
+fig_perf, ax_perf = plt.subplots(figsize=(9, 5))
+ax_perf.barh(
+    performance_df["Metric"],
+    performance_df["Score (%)"],
+)
+ax_perf.set_xlim(0, 100)
+ax_perf.set_xlabel("Performance (%)")
+ax_perf.set_title("Final XGBoost Model Performance")
+ax_perf.grid(axis="x", alpha=0.3)
+
+for index, value in enumerate(performance_df["Score (%)"]):
+    ax_perf.text(
+        value + 0.5,
+        index,
+        f"{value:.2f}%",
+        va="center",
+    )
+
+plt.tight_layout()
+st.pyplot(fig_perf)
+plt.close(fig_perf)
 
 # --------------------------------------------------
 # PREDICTION HISTORY
