@@ -68,8 +68,8 @@ credit-card-fraud-detection/
 - [x] Local Outlier Factor
 - [x] XGBoost model development
 - [x] Model optimization and hyperparameter tuning
-- [ ] Streamlit dashboard
-- [ ] Deployment
+- [x] Model comparison and evaluation
+- [x] Final model validation and threshold calibration
 
 ## Evaluation Metrics
 
